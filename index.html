@@ -1,0 +1,1282 @@
+<!DOCTYPE html>
+<html lang="ja">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Score Editor</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Font Awesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- abcjs (Score Rendering & Audio) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/abcjs/6.2.2/abcjs-basic-min.js"></script>
+
+    <style>
+        ::-webkit-scrollbar {
+            width: 8px;
+            height: 8px;
+        }
+
+        ::-webkit-scrollbar-track {
+            background: #f1f1f1;
+        }
+
+        ::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 4px;
+        }
+
+        ::-webkit-scrollbar-thumb:hover {
+            background: #94a3b8;
+        }
+
+        @media print {
+            .no-print {
+                display: none !important;
+            }
+
+            #home-screen {
+                display: none !important;
+            }
+
+            #editor-screen {
+                display: block !important;
+            }
+
+            #paper {
+                width: 100%;
+                overflow: visible;
+            }
+
+            body {
+                background: white;
+                height: auto;
+                overflow: visible;
+            }
+        }
+
+        .abcjs-cursor {
+            stroke: red;
+        }
+
+        .abcjs-highlight {
+            fill: #0a0;
+        }
+
+        .editor-area {
+            font-family: 'Courier New', Courier, monospace;
+        }
+
+        /* 選択中のボタンのスタイル */
+        .btn-selected {
+            background-color: #4f46e5 !important;
+            /* indigo-600 */
+            color: white !important;
+            border-color: #4f46e5 !important;
+            font-weight: bold;
+        }
+
+        /* 楽譜のインタラクション */
+        .abcjs-note {
+            cursor: pointer;
+            transition: opacity 0.2s;
+        }
+
+        .abcjs-note:hover {
+            opacity: 0.7;
+        }
+
+        .note-selected {
+            fill: #ef4444 !important;
+            stroke: #ef4444 !important;
+        }
+
+        .cursor-ns-resize {
+            cursor: ns-resize !important;
+        }
+
+        /* 歌詞入力ポップアップ */
+        #lyric-editor-popup {
+            position: absolute;
+            z-index: 50;
+            transform: translate(-50%, 10px);
+            transition: all 0.2s ease;
+        }
+
+        #lyric-editor-popup::before {
+            content: '';
+            position: absolute;
+            top: -6px;
+            left: 50%;
+            margin-left: -6px;
+            border-width: 6px;
+            border-style: solid;
+            border-color: transparent transparent #4f46e5 transparent;
+        }
+
+        /* アニメーション */
+        .fade-in {
+            animation: fadeIn 0.3s ease-in-out;
+        }
+
+        @keyframes fadeIn {
+            from {
+                opacity: 0;
+            }
+
+            to {
+                opacity: 1;
+            }
+        }
+    </style>
+</head>
+
+<body class="bg-slate-100 h-screen flex flex-col text-slate-800 font-sans">
+
+    <!-- =========================
+         HOME SCREEN (Project List)
+         ========================= -->
+    <div id="home-screen" class="h-full flex flex-col fade-in">
+        <header class="bg-indigo-700 text-white p-6 shadow-md">
+            <div class="max-w-5xl mx-auto flex justify-between items-end">
+                <div>
+                    <h1 class="text-3xl font-bold tracking-tight mb-1"><i class="fa-solid fa-music mr-2"></i>Score
+                        Editor</h1>
+                    <p class="text-indigo-200 text-sm">Create, Edit, and Share your music. Provided by Kmgstudio.</p>
+                </div>
+                <button onclick="createNewProject()"
+                    class="bg-white text-indigo-700 hover:bg-indigo-50 px-4 py-2 rounded-lg font-bold shadow-sm transition transform hover:scale-105">
+                    <i class="fa-solid fa-plus mr-1"></i> 新規作成
+                </button>
+            </div>
+        </header>
+
+        <div class="flex-1 overflow-y-auto p-6">
+            <div class="max-w-5xl mx-auto">
+                <h2 class="text-xl font-bold text-slate-700 mb-4 border-b pb-2 border-slate-300">プロジェクト一覧</h2>
+
+                <!-- Project List Grid -->
+                <div id="project-list" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                    <!-- Projects will be injected here -->
+                </div>
+
+                <div id="no-projects-msg" class="hidden text-center text-slate-400 py-10">
+                    <i class="fa-regular fa-folder-open text-4xl mb-3"></i>
+                    <p>プロジェクトがまだありません。「新規作成」から始めましょう！</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- =========================
+         EDITOR SCREEN (Hidden by default)
+         ========================= -->
+    <div id="editor-screen" class="hidden h-full flex flex-col">
+
+        <!-- Editor Header -->
+        <header class="bg-indigo-600 text-white p-3 shadow-md flex justify-between items-center no-print gap-4">
+            <div class="flex items-center gap-3">
+                <button onclick="goToHome()"
+                    class="text-indigo-100 hover:text-white hover:bg-indigo-500 p-2 rounded transition" title="ホームに戻る">
+                    <i class="fa-solid fa-arrow-left text-xl"></i>
+                </button>
+            </div>
+
+            <!-- Title Input -->
+            <div class="flex flex-col flex-1 max-w-xs">
+                <label class="text-[10px] text-indigo-200 uppercase font-bold tracking-wider">Title</label>
+                <input type="text" id="title-input"
+                    class="bg-transparent border-b border-indigo-400 focus:border-white focus:outline-none text-lg font-bold placeholder-indigo-300 w-full"
+                    placeholder="曲名を入力" oninput="updateTitle(this.value)">
+            </div>
+
+            <!-- Time Signature Select -->
+            <div class="flex flex-col w-20">
+                <label class="text-[10px] text-indigo-200 uppercase font-bold tracking-wider">Time</label>
+                <select id="time-sig-input" onchange="updateTimeSignature(this.value)"
+                    class="bg-indigo-700 border-none text-white text-sm rounded px-2 py-1 focus:ring-2 focus:ring-white outline-none cursor-pointer">
+                    <option value="4/4">4/4</option>
+                    <option value="3/4">3/4</option>
+                    <option value="2/4">2/4</option>
+                    <option value="6/8">6/8</option>
+                </select>
+            </div>
+
+            <!-- Auto-Save Status & Actions -->
+            <div class="flex items-center gap-4 ml-auto">
+                <!-- Status Indicator -->
+                <div id="save-status-display"
+                    class="text-xs text-indigo-200 flex items-center gap-1 opacity-80 min-w-[100px] justify-end transition-all">
+                    <i class="fa-solid fa-cloud"></i> 自動保存済み
+                </div>
+
+                <!-- Print Button -->
+                <button onclick="printScore()"
+                    class="bg-white text-indigo-600 hover:bg-gray-100 px-3 py-1.5 rounded text-sm font-bold transition shadow-sm whitespace-nowrap">
+                    <i class="fa-solid fa-print mr-1"></i> PDF
+                </button>
+            </div>
+        </header>
+
+        <!-- Main Editor Content -->
+        <div class="flex-1 flex flex-col md:flex-row overflow-hidden">
+
+            <!-- Left Panel: Controls -->
+            <div
+                class="w-full md:w-1/3 bg-white border-r border-slate-200 flex flex-col h-1/2 md:h-full no-print z-10 shadow-lg overflow-y-auto">
+                <div class="p-4 space-y-6">
+
+                    <!-- 1. Settings -->
+                    <div class="space-y-4 bg-slate-50 p-3 rounded-lg border border-slate-200 relative">
+                        <!-- Editing Indicator -->
+                        <div id="edit-mode-indicator"
+                            class="hidden absolute -top-3 -right-2 bg-indigo-600 text-white text-[10px] px-2 py-1 rounded-full shadow-md font-bold animate-pulse">
+                            <i class="fa-solid fa-pen"></i> 編集中
+                        </div>
+
+                        <!-- Duration -->
+                        <div>
+                            <span class="text-xs font-bold text-slate-400 uppercase mb-1 block">音の長さ</span>
+                            <div class="flex gap-1 flex-wrap" id="duration-controls">
+                                <button onclick="setDuration('4', this)" data-val="4" class="btn-tool w-12">全</button>
+                                <button onclick="setDuration('2', this)" data-val="2" class="btn-tool w-12">2分</button>
+                                <button onclick="setDuration('1', this)" data-val="1"
+                                    class="btn-tool w-12 btn-selected">4分</button>
+                                <button onclick="setDuration('/2', this)" data-val="/2"
+                                    class="btn-tool w-12">8分</button>
+                                <button onclick="setDuration('/4', this)" data-val="/4"
+                                    class="btn-tool w-12">16分</button>
+                            </div>
+                        </div>
+
+                        <!-- Octave & Accidental -->
+                        <div class="flex gap-4">
+                            <div class="flex-1">
+                                <span class="text-xs font-bold text-slate-400 uppercase mb-1 block">高さ</span>
+                                <div class="flex gap-1" id="octave-controls">
+                                    <button onclick="setOctave('low', this)" data-val="low"
+                                        class="btn-tool flex-1">低</button>
+                                    <button onclick="setOctave('mid', this)" data-val="mid"
+                                        class="btn-tool flex-1 btn-selected">中</button>
+                                    <button onclick="setOctave('high', this)" data-val="high"
+                                        class="btn-tool flex-1">高</button>
+                                </div>
+                            </div>
+                            <div class="flex-1">
+                                <span class="text-xs font-bold text-slate-400 uppercase mb-1 block">変化記号</span>
+                                <div class="flex gap-1" id="accidental-controls">
+                                    <button onclick="setAccidental('_', this)" data-val="_"
+                                        class="btn-tool flex-1">b</button>
+                                    <button onclick="setAccidental('', this)" data-val=""
+                                        class="btn-tool flex-1 btn-selected">♮</button>
+                                    <button onclick="setAccidental('^', this)" data-val="^"
+                                        class="btn-tool flex-1">#</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 2. Note Input -->
+                    <div>
+                        <span
+                            class="text-xs font-bold text-slate-400 uppercase mb-2 block flex justify-between items-center">
+                            <span>音符入力</span>
+                            <span class="text-[10px] font-normal text-slate-400">※自動で小節線が入ります</span>
+                        </span>
+                        <div class="grid grid-cols-7 gap-1 mb-2">
+                            <div class="col-span-7 h-6 relative mb-1 hidden md:block"></div>
+                            <button onclick="insertNote('C')"
+                                class="btn-note h-16 flex items-end justify-center pb-2 bg-white hover:bg-indigo-50 border-b-4 border-slate-300 active:border-b-0 active:mt-1">ド</button>
+                            <button onclick="insertNote('D')"
+                                class="btn-note h-16 flex items-end justify-center pb-2 bg-white hover:bg-indigo-50 border-b-4 border-slate-300 active:border-b-0 active:mt-1">レ</button>
+                            <button onclick="insertNote('E')"
+                                class="btn-note h-16 flex items-end justify-center pb-2 bg-white hover:bg-indigo-50 border-b-4 border-slate-300 active:border-b-0 active:mt-1">ミ</button>
+                            <button onclick="insertNote('F')"
+                                class="btn-note h-16 flex items-end justify-center pb-2 bg-white hover:bg-indigo-50 border-b-4 border-slate-300 active:border-b-0 active:mt-1">ファ</button>
+                            <button onclick="insertNote('G')"
+                                class="btn-note h-16 flex items-end justify-center pb-2 bg-white hover:bg-indigo-50 border-b-4 border-slate-300 active:border-b-0 active:mt-1">ソ</button>
+                            <button onclick="insertNote('A')"
+                                class="btn-note h-16 flex items-end justify-center pb-2 bg-white hover:bg-indigo-50 border-b-4 border-slate-300 active:border-b-0 active:mt-1">ラ</button>
+                            <button onclick="insertNote('B')"
+                                class="btn-note h-16 flex items-end justify-center pb-2 bg-white hover:bg-indigo-50 border-b-4 border-slate-300 active:border-b-0 active:mt-1">シ</button>
+                        </div>
+
+                        <div class="grid grid-cols-2 gap-2 mt-2">
+                            <button onclick="insertNote('z')"
+                                class="btn-note h-10 flex items-center justify-center gap-2 bg-slate-50 text-slate-600">
+                                <i class="fa-solid fa-pause"></i> 休符
+                            </button>
+                            <button onclick="insertRaw('| ')"
+                                class="btn-note h-10 flex items-center justify-center gap-2 bg-slate-50 text-slate-600">
+                                <span class="font-bold">|</span> 小節線(手動)
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- 3. Edit Actions -->
+                    <div>
+                        <span class="text-xs font-bold text-slate-400 uppercase mb-1 block">編集・歌詞</span>
+
+                        <!-- Undo / Redo -->
+                        <div class="flex gap-2 mb-2">
+                            <button onclick="undo()"
+                                class="flex-1 py-1.5 bg-white border border-slate-300 rounded hover:bg-slate-100 text-slate-600 text-sm font-medium transition shadow-sm"
+                                title="Ctrl+Z">
+                                <i class="fa-solid fa-rotate-left"></i> 元に戻す
+                            </button>
+                            <button onclick="redo()"
+                                class="flex-1 py-1.5 bg-white border border-slate-300 rounded hover:bg-slate-100 text-slate-600 text-sm font-medium transition shadow-sm"
+                                title="Ctrl+Y">
+                                <i class="fa-solid fa-rotate-right"></i> やり直し
+                            </button>
+                        </div>
+
+                        <div class="grid grid-cols-2 gap-2">
+                            <button onclick="handleDelete()" id="btn-delete"
+                                class="py-2 bg-white border border-slate-300 rounded hover:bg-red-50 hover:border-red-300 text-red-500 text-sm font-medium transition shadow-sm"
+                                title="BackSpaceキーでも削除できます">
+                                <i class="fa-solid fa-delete-left"></i> 削除
+                            </button>
+                            <button onclick="insertRaw('\n')"
+                                class="py-2 bg-white border border-slate-300 rounded hover:bg-slate-100 text-slate-600 text-sm font-medium transition shadow-sm">
+                                <i class="fa-solid fa-turn-down"></i> 改行
+                            </button>
+                            <button onclick="addLyricsLine()"
+                                class="col-span-2 py-2 bg-indigo-50 border border-indigo-200 rounded hover:bg-indigo-100 text-indigo-700 text-sm font-bold transition shadow-sm">
+                                <i class="fa-solid fa-font"></i> 歌詞行を追加
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Advanced Toggle -->
+                    <div class="pt-4 border-t border-slate-200">
+                        <button onclick="toggleAdvanced()"
+                            class="text-xs text-slate-400 hover:text-indigo-500 flex items-center gap-1 w-full justify-center">
+                            <i class="fa-solid fa-code"></i> ソースコードを表示/非表示 (上級者向け)
+                        </button>
+                        <textarea id="abc-source"
+                            class="hidden w-full h-32 mt-2 p-2 text-xs border rounded bg-slate-50 font-mono focus:outline-indigo-500"
+                            placeholder="ABC Notation source code" spellcheck="false"></textarea>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Right Panel: Preview & Audio -->
+            <div class="w-full md:w-2/3 flex flex-col h-1/2 md:h-full overflow-hidden bg-slate-50 relative">
+
+                <!-- Audio Controls -->
+                <div
+                    class="p-3 bg-white border-b border-slate-200 flex items-center justify-between no-print z-20 shadow-sm">
+                    <div class="flex items-center gap-3">
+                        <button id="play-btn"
+                            class="w-10 h-10 rounded-full bg-indigo-600 text-white flex items-center justify-center hover:bg-indigo-700 shadow-md transition transform hover:scale-105">
+                            <i class="fa-solid fa-play ml-1"></i>
+                        </button>
+                        <button id="stop-btn"
+                            class="w-10 h-10 rounded-full bg-slate-200 text-slate-600 flex items-center justify-center hover:bg-slate-300 transition hidden">
+                            <i class="fa-solid fa-stop"></i>
+                        </button>
+                        <div id="audio-message" class="text-sm text-slate-500 font-medium">Ready</div>
+                    </div>
+                    <div
+                        class="flex items-center gap-2 text-xs text-slate-400 bg-slate-50 px-2 py-1 rounded border border-slate-200">
+                        <span>BPM</span>
+                        <input type="number" id="bpm-input" value="120"
+                            class="w-10 bg-transparent text-center font-bold text-slate-600 focus:outline-none"
+                            onchange="renderScore()">
+                    </div>
+                </div>
+
+                <!-- Score Render Area -->
+                <div class="flex-1 overflow-auto p-4 md:p-8 flex justify-center bg-white relative select-none"
+                    id="paper-container">
+                    <div id="paper" class="bg-white min-h-[500px] w-full max-w-4xl"></div>
+
+                    <div id="empty-state-msg"
+                        class="absolute top-1/3 text-center text-slate-300 pointer-events-none hidden">
+                        <i class="fa-solid fa-music text-4xl mb-2"></i>
+                        <p>左側のパネルから音符を入力してください</p>
+                    </div>
+
+                    <div id="drag-overlay" class="absolute inset-0 z-0 pointer-events-none"></div>
+
+                    <div id="lyric-editor-popup" class="hidden flex flex-col items-center">
+                        <input type="text" id="lyric-input"
+                            class="px-2 py-1 border-2 border-indigo-600 rounded shadow-lg text-center font-bold text-indigo-700 bg-white focus:outline-none w-32"
+                            placeholder="歌詞" autocomplete="off">
+                        <div class="text-[10px] text-indigo-400 font-bold mt-1 bg-white/80 px-1 rounded">Enterで確定</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ==========================================
+        //  DATA STRUCTURE & CONSTANTS
+        // ==========================================
+        const STORAGE_KEY_PROJECTS = "kmg_score_projects";
+        const STORAGE_KEY_LEGACY = "kmg_score_data";
+
+        // Template for new ABC string
+        const createDefaultHeader = () => `X:1
+T:新しい曲
+M:4/4
+L:1/4
+K:C
+`;
+
+        // Editor State
+        let currentProjectId = null; // ID of the project currently open
+        let currentDuration = "1";
+        let currentOctave = "mid";
+        let currentAccidental = "";
+        let currentTimeSignature = "4/4";
+        let selectedNote = null;
+
+        // History State
+        const MAX_HISTORY = 50;
+        let historyStack = [];
+        let redoStack = [];
+
+        // Drag State
+        let isDragging = false;
+        let dragStartY = 0;
+        let dragAccumulator = 0;
+
+        // ABCJS
+        let visualObj;
+        let editor = document.getElementById("abc-source");
+
+        // ==========================================
+        //  INITIALIZATION & PROJECT MANAGEMENT
+        // ==========================================
+        window.addEventListener("load", () => {
+            migrateLegacyData();
+            renderProjectList();
+            setupEventListeners();
+        });
+
+        // 1. Data Migration
+        function migrateLegacyData() {
+            const legacyData = localStorage.getItem(STORAGE_KEY_LEGACY);
+            const projects = getProjects();
+
+            if (legacyData && projects.length === 0) {
+                // Migrate legacy data as the first project
+                const newProject = {
+                    id: Date.now().toString(),
+                    title: extractTitle(legacyData) || "無題のプロジェクト",
+                    content: legacyData,
+                    updatedAt: Date.now()
+                };
+                saveProjects([newProject]);
+                localStorage.removeItem(STORAGE_KEY_LEGACY); // Clean up
+                console.log("Migrated legacy data.");
+            }
+        }
+
+        // 2. Storage Helpers
+        function getProjects() {
+            try {
+                const json = localStorage.getItem(STORAGE_KEY_PROJECTS);
+                return json ? JSON.parse(json) : [];
+            } catch (e) { return []; }
+        }
+
+        function saveProjects(projects) {
+            localStorage.setItem(STORAGE_KEY_PROJECTS, JSON.stringify(projects));
+        }
+
+        function extractTitle(abcString) {
+            const match = abcString.match(/^T:(.*)$/m);
+            return match ? match[1].trim() : "名称未設定";
+        }
+
+        // 3. Render Home Screen
+        function renderProjectList() {
+            const projects = getProjects().sort((a, b) => b.updatedAt - a.updatedAt);
+            const listEl = document.getElementById("project-list");
+            const msgEl = document.getElementById("no-projects-msg");
+
+            listEl.innerHTML = "";
+
+            if (projects.length === 0) {
+                msgEl.classList.remove("hidden");
+                return;
+            } else {
+                msgEl.classList.add("hidden");
+            }
+
+            projects.forEach(proj => {
+                const date = new Date(proj.updatedAt).toLocaleDateString("ja-JP") + " " + new Date(proj.updatedAt).toLocaleTimeString("ja-JP", { hour: '2-digit', minute: '2-digit' });
+                const card = document.createElement("div");
+                card.className = "bg-white p-5 rounded-lg shadow-sm border border-slate-200 hover:shadow-md transition group relative";
+                card.innerHTML = `
+                    <div onclick="openProject('${proj.id}')" class="cursor-pointer">
+                        <div class="flex items-center justify-between mb-2">
+                            <div class="w-10 h-10 rounded-full bg-indigo-100 text-indigo-600 flex items-center justify-center">
+                                <i class="fa-solid fa-music"></i>
+                            </div>
+                        </div>
+                        <h3 class="text-lg font-bold text-slate-800 truncate mb-1">${proj.title}</h3>
+                        <p class="text-xs text-slate-400">最終更新: ${date}</p>
+                    </div>
+                    <button onclick="deleteProject('${proj.id}', event)" class="absolute top-4 right-4 text-slate-300 hover:text-red-500 transition p-2 opacity-0 group-hover:opacity-100" title="削除">
+                        <i class="fa-solid fa-trash"></i>
+                    </button>
+                `;
+                listEl.appendChild(card);
+            });
+        }
+
+        // 4. Project Actions
+        function createNewProject() {
+            const newId = Date.now().toString();
+            const newProject = {
+                id: newId,
+                title: "新しい曲",
+                content: createDefaultHeader(),
+                updatedAt: Date.now()
+            };
+
+            const projects = getProjects();
+            projects.push(newProject);
+            saveProjects(projects);
+
+            openProject(newId);
+        }
+
+        function openProject(id) {
+            const projects = getProjects();
+            const project = projects.find(p => p.id === id);
+            if (!project) return;
+
+            currentProjectId = id;
+            editor.value = project.content;
+
+            // Switch Screens
+            document.getElementById("home-screen").classList.add("hidden");
+            document.getElementById("home-screen").classList.remove("flex"); // Tailwind helper
+            document.getElementById("editor-screen").classList.remove("hidden");
+
+            // Reset Editor State
+            historyStack = [];
+            redoStack = [];
+            deselectNote();
+            syncUIFromCode();
+            renderScore();
+            checkEmptyState();
+
+            // Initial Status
+            updateSaveStatus('saved');
+        }
+
+        function deleteProject(id, e) {
+            if (e) e.stopPropagation();
+            if (!confirm("このプロジェクトを削除しますか？")) return;
+
+            let projects = getProjects();
+            projects = projects.filter(p => p.id !== id);
+            saveProjects(projects);
+            renderProjectList();
+        }
+
+        function goToHome() {
+            // Force Save
+            saveCurrentProject();
+
+            document.getElementById("editor-screen").classList.add("hidden");
+            document.getElementById("home-screen").classList.remove("hidden");
+            document.getElementById("home-screen").classList.add("flex");
+
+            renderProjectList();
+            currentProjectId = null;
+        }
+
+        function saveCurrentProject() {
+            if (!currentProjectId) return;
+
+            const content = editor.value;
+            const title = extractTitle(content);
+            const projects = getProjects();
+            const idx = projects.findIndex(p => p.id === currentProjectId);
+
+            if (idx !== -1) {
+                projects[idx].content = content;
+                projects[idx].title = title;
+                projects[idx].updatedAt = Date.now();
+                saveProjects(projects);
+
+                // Update UI to Saved
+                updateSaveStatus('saved');
+            }
+        }
+
+        function updateSaveStatus(state) {
+            const el = document.getElementById("save-status-display");
+            if (!el) return;
+
+            if (state === 'saving') {
+                el.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin mr-1"></i> 保存しています...';
+                el.className = "text-xs text-indigo-400 flex items-center justify-end font-medium transition-all";
+            } else if (state === 'saved') {
+                el.innerHTML = '<i class="fa-solid fa-cloud mr-1"></i> 自動保存済み';
+                el.className = "text-xs text-indigo-300 flex items-center justify-end opacity-80 transition-all";
+            }
+        }
+
+        // ==========================================
+        //  EDITOR LOGIC (Previously Main Logic)
+        // ==========================================
+
+        function setupEventListeners() {
+            // Editor Input
+            editor.addEventListener("input", () => {
+                deselectNote();
+                renderScore();
+                checkEmptyState();
+                debouncedSave();
+            });
+
+            // Global Keys
+            document.addEventListener('keydown', handleGlobalKeys);
+
+            // Lyric Input
+            document.getElementById('lyric-input').addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    saveLyricFromPopup();
+                }
+            });
+
+            // Drag
+            setupDragLogic();
+        }
+
+        let saveTimeout;
+        function debouncedSave() {
+            // Trigger saving UI immediately
+            updateSaveStatus('saving');
+
+            clearTimeout(saveTimeout);
+            saveTimeout = setTimeout(() => saveCurrentProject(), 1000);
+        }
+
+        function handleGlobalKeys(e) {
+            if (document.getElementById("editor-screen").classList.contains("hidden")) return;
+
+            // Ignore if in inputs
+            if (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA') {
+                if (document.activeElement === editor) return;
+                if (document.activeElement.id === 'lyric-input') return;
+                return;
+            }
+
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+                e.preventDefault();
+                e.shiftKey ? redo() : undo();
+                return;
+            }
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+                e.preventDefault();
+                redo();
+                return;
+            }
+
+            if (e.key === 'Backspace' || e.key === 'Delete') {
+                e.preventDefault();
+                handleDelete();
+            }
+        }
+
+        // --- Editor UI Sync ---
+        function syncUIFromCode() {
+            const tMatch = editor.value.match(/^T:(.*)$/m);
+            if (tMatch) document.getElementById('title-input').value = tMatch[1].trim();
+
+            const mMatch = editor.value.match(/^M:(.*)$/m);
+            if (mMatch) {
+                const ts = mMatch[1].trim();
+                document.getElementById('time-sig-input').value = ts;
+                currentTimeSignature = ts;
+            }
+        }
+
+        // --- History ---
+        function pushHistory() {
+            historyStack.push(editor.value);
+            if (historyStack.length > MAX_HISTORY) historyStack.shift();
+            redoStack = [];
+        }
+
+        function undo() {
+            if (historyStack.length === 0) return;
+            redoStack.push(editor.value);
+            editor.value = historyStack.pop();
+            refreshAfterStateChange();
+        }
+
+        function redo() {
+            if (redoStack.length === 0) return;
+            historyStack.push(editor.value);
+            editor.value = redoStack.pop();
+            refreshAfterStateChange();
+        }
+
+        function refreshAfterStateChange() {
+            deselectNote();
+            renderScore();
+            checkEmptyState();
+            syncUIFromCode();
+            debouncedSave();
+        }
+
+        // --- Header Updates ---
+        function updateTitle(val) {
+            // Immediate feedback
+            updateSaveStatus('saving');
+
+            let txt = editor.value;
+            if (txt.match(/^T:.*$/m)) {
+                editor.value = txt.replace(/^T:.*$/m, `T:${val}`);
+            } else {
+                if (txt.match(/^X:.*$/m)) {
+                    editor.value = txt.replace(/^(X:.*)$/m, `$1\nT:${val}`);
+                } else {
+                    editor.value = `T:${val}\n` + txt;
+                }
+            }
+            renderScore();
+            debouncedSave();
+        }
+
+        function updateTimeSignature(val) {
+            pushHistory();
+            // Immediate feedback
+            updateSaveStatus('saving');
+
+            currentTimeSignature = val;
+            let txt = editor.value;
+            if (txt.match(/^M:.*$/m)) {
+                editor.value = txt.replace(/^M:.*$/m, `M:${val}`);
+            } else {
+                if (txt.match(/^T:.*$/m)) {
+                    editor.value = txt.replace(/^(T:.*)$/m, `$1\nM:${val}`);
+                } else {
+                    editor.value = `M:${val}\n` + txt;
+                }
+            }
+            renderScore();
+            debouncedSave();
+        }
+
+        // --- Note Insertion & Auto Barline ---
+        function insertNote(noteBase) {
+            pushHistory();
+            if (selectedNote) {
+                updateSelectedNote({
+                    baseNote: noteBase,
+                    octave: currentOctave,
+                    accidental: currentAccidental,
+                    duration: currentDuration
+                }, true);
+                return;
+            }
+            const token = buildNoteToken({
+                baseNote: noteBase,
+                octave: currentOctave,
+                accidental: currentAccidental,
+                duration: currentDuration
+            });
+
+            insertRaw(token + " ");
+            checkAutoBarline();
+        }
+
+        function insertRaw(text) {
+            // Immediate feedback
+            updateSaveStatus('saving');
+
+            editor.value += text;
+            editor.scrollTop = editor.scrollHeight;
+            deselectNote();
+            renderScore();
+            checkEmptyState();
+            debouncedSave();
+        }
+
+        function checkAutoBarline() {
+            let capacity = 4.0;
+            const [num, den] = currentTimeSignature.split('/').map(Number);
+            capacity = num * (4 / den);
+
+            const fullText = editor.value;
+            const lastBarIndex = fullText.lastIndexOf('|');
+            const headerEndIndex = fullText.lastIndexOf('K:');
+
+            let startSearchIndex = lastBarIndex !== -1 ? lastBarIndex + 1 : (headerEndIndex !== -1 ? headerEndIndex + 3 : 0);
+            const segment = fullText.substring(startSearchIndex);
+
+            const noteRegex = /([_=^]*[a-zA-Z][,']*\d*\/?\d*)|(z\d*\/?\d*)/g;
+            let sum = 0;
+            let match;
+            while ((match = noteRegex.exec(segment)) !== null) {
+                sum += getNoteDurationValue(match[0]);
+            }
+
+            if (sum >= capacity - 0.01) {
+                insertRaw("| ");
+            }
+        }
+
+        function getNoteDurationValue(token) {
+            const match = token.match(/(\d*)(\/?)(\d*)$/);
+            if (!match) return 1.0;
+            let num = match[1] === "" ? 1 : parseInt(match[1]);
+            let slash = match[2];
+            let den = match[3] === "" ? 2 : parseInt(match[3]);
+            if (slash === "") return num;
+            else return num / den;
+        }
+
+        // --- Pitch Drag Logic ---
+        function setupDragLogic() {
+            const container = document.getElementById('paper-container');
+            container.addEventListener('mousedown', (e) => {
+                if (e.target.id === 'lyric-input') return;
+                setTimeout(() => {
+                    if (selectedNote) {
+                        pushHistory();
+                        isDragging = true;
+                        dragStartY = e.clientY;
+                        dragAccumulator = 0;
+                        container.classList.add('cursor-ns-resize');
+
+                        // Dragging starts, show saving
+                        updateSaveStatus('saving');
+                    }
+                }, 10);
+            });
+
+            window.addEventListener('mousemove', (e) => {
+                if (!isDragging || !selectedNote) return;
+                e.preventDefault();
+                const deltaY = dragStartY - e.clientY;
+                const threshold = 15;
+                if (Math.abs(deltaY) > threshold) {
+                    const steps = Math.round(deltaY / threshold);
+                    if (steps !== 0) {
+                        shiftPitch(steps);
+                        dragStartY = e.clientY;
+                    }
+                }
+            });
+
+            window.addEventListener('mouseup', () => {
+                if (isDragging) {
+                    isDragging = false;
+                    container.classList.remove('cursor-ns-resize');
+                    // Drag ends, ensure save triggered (debouncedSave is called in shiftPitch)
+                }
+            });
+        }
+
+        function shiftPitch(steps) {
+            if (!selectedNote) return;
+            const token = editor.value.substring(selectedNote.startChar, selectedNote.endChar);
+            const parsed = parseNoteToken(token);
+            if (!parsed || parsed.noteChar === 'z' || parsed.noteChar === '|') return;
+
+            const scale = ['C,', 'D,', 'E,', 'F,', 'G,', 'A,', 'B,', 'C', 'D', 'E', 'F', 'G', 'A', 'B', 'c', 'd', 'e', 'f', 'g', 'a', 'b', "c'", "d'", "e'"];
+            let fullNote = parsed.noteChar + parsed.octaveMod;
+            let idx = scale.indexOf(fullNote);
+            if (idx === -1) return;
+
+            let newIdx = idx + steps;
+            if (newIdx < 0) newIdx = 0;
+            if (newIdx >= scale.length) newIdx = scale.length - 1;
+
+            const newFullNote = scale[newIdx];
+            const newMatch = newFullNote.match(/^([a-zA-Z])([,']*)$/);
+            const newChar = newMatch[1];
+            const newOct = newMatch[2];
+
+            const newProps = {
+                baseNote: newChar.toUpperCase(),
+                octave: (newChar === newChar.toLowerCase()) ? 'high' : (newOct.includes(',') ? 'low' : 'mid'),
+                accidental: parsed.accidental,
+                duration: parsed.duration
+            };
+
+            if (newChar === newChar.toLowerCase()) {
+                newProps.baseNote = newChar.toUpperCase();
+                newProps.octave = 'high';
+            } else {
+                newProps.baseNote = newChar;
+                newProps.octave = newOct.includes(',') ? 'low' : 'mid';
+            }
+            updateSelectedNote(newProps, true);
+        }
+
+        // --- Note Editing ---
+        function parseNoteToken(token) {
+            const match = token.match(/^([_=^]*)([a-zA-Z])([,']*)(\d*\/?\d*)$/);
+            if (!match) return null;
+            return {
+                accidental: match[1] || "",
+                noteChar: match[2],
+                octaveMod: match[3] || "",
+                duration: match[4] || ""
+            };
+        }
+
+        function buildNoteToken(props) {
+            let finalNote = props.baseNote;
+            if (finalNote !== 'z' && finalNote !== '|') {
+                if (props.octave === 'high') finalNote = finalNote.toLowerCase();
+                else if (props.octave === 'low') finalNote = finalNote + ",";
+            }
+            let dur = (props.duration === '1') ? "" : props.duration;
+            return `${props.accidental}${finalNote}${dur}`;
+        }
+
+        function updateSelectedNote(changes, forceFullReplace = false) {
+            if (!selectedNote) return;
+
+            // Immediate feedback
+            updateSaveStatus('saving');
+
+            const start = selectedNote.startChar;
+            const end = selectedNote.endChar;
+            const currentText = editor.value;
+            const originalToken = currentText.substring(start, end);
+
+            let newToken = "";
+
+            if (forceFullReplace) {
+                newToken = buildNoteToken(changes);
+            } else {
+                const parsed = parseNoteToken(originalToken);
+                if (!parsed) return;
+                let baseNote = parsed.noteChar.toUpperCase();
+                let currentOct = 'mid';
+                if (parsed.noteChar === parsed.noteChar.toLowerCase() && parsed.noteChar !== 'z') currentOct = 'high';
+                else if (parsed.octaveMod.includes(',')) currentOct = 'low';
+                let dur = parsed.duration === "" ? "1" : parsed.duration;
+
+                const newProps = {
+                    baseNote: changes.baseNote || baseNote,
+                    octave: changes.octave || currentOct,
+                    accidental: (changes.accidental !== undefined) ? changes.accidental : parsed.accidental,
+                    duration: (changes.duration !== undefined) ? changes.duration : dur
+                };
+                newToken = buildNoteToken(newProps);
+            }
+
+            const before = currentText.substring(0, start);
+            const after = currentText.substring(end);
+            editor.value = before + newToken + after;
+
+            renderScore();
+            debouncedSave();
+
+            const newEnd = start + newToken.length;
+            selectedNote = { startChar: start, endChar: newEnd, element: selectedNote.element };
+        }
+
+        // --- Selection & Styles ---
+        function handleNoteClick(abcElem, tuneNumber, classes, analysis, drag, mouseEvent) {
+            if (mouseEvent) mouseEvent.stopPropagation();
+            if (abcElem && typeof abcElem.startChar === 'number') {
+                if (selectedNote) {
+                    document.querySelectorAll('.note-selected').forEach(el => el.classList.remove('note-selected'));
+                }
+
+                if (abcElem.abselem && abcElem.abselem.elemset) {
+                    abcElem.abselem.elemset.forEach(el => el.classList.add('note-selected'));
+                }
+
+                selectedNote = {
+                    startChar: abcElem.startChar,
+                    endChar: abcElem.endChar,
+                    element: abcElem.abselem.elemset
+                };
+
+                syncUIWithSelectedNote(abcElem.startChar, abcElem.endChar);
+                document.getElementById('edit-mode-indicator').classList.remove('hidden');
+                showLyricPopup(abcElem, abcElem.abselem.elemset);
+
+                const delBtn = document.getElementById('btn-delete');
+                delBtn.innerHTML = '<i class="fa-solid fa-eraser"></i> 選択を削除';
+                delBtn.classList.add('bg-red-50', 'border-red-300', 'text-red-600');
+            }
+        }
+
+        function syncUIWithSelectedNote(start, end) {
+            const token = editor.value.substring(start, end);
+            const parsed = parseNoteToken(token);
+            if (!parsed) return;
+
+            const d = parsed.duration === "" ? "1" : parsed.duration;
+            currentDuration = d;
+            reflectBtnState('duration-controls', d);
+
+            currentAccidental = parsed.accidental;
+            reflectBtnState('accidental-controls', parsed.accidental);
+
+            if (parsed.noteChar !== 'z' && parsed.noteChar !== '|') {
+                let oct = 'mid';
+                if (parsed.noteChar === parsed.noteChar.toLowerCase()) oct = 'high';
+                if (parsed.octaveMod.includes(',')) oct = 'low';
+                currentOctave = oct;
+                reflectBtnState('octave-controls', oct);
+            }
+        }
+
+        function deselectNote() {
+            document.querySelectorAll('.note-selected').forEach(el => el.classList.remove('note-selected'));
+            selectedNote = null;
+            document.getElementById('edit-mode-indicator').classList.add('hidden');
+            hideLyricPopup();
+
+            const delBtn = document.getElementById('btn-delete');
+            delBtn.innerHTML = '<i class="fa-solid fa-delete-left"></i> 削除';
+            delBtn.classList.remove('bg-red-50', 'border-red-300', 'text-red-600');
+        }
+
+        function handleDelete() {
+            pushHistory();
+            if (selectedNote) {
+                // Saving
+                updateSaveStatus('saving');
+                const start = selectedNote.startChar;
+                const end = selectedNote.endChar;
+                const currentText = editor.value;
+                let removeEnd = end;
+                if (currentText[end] === ' ') removeEnd++;
+                editor.value = currentText.substring(0, start) + currentText.substring(removeEnd);
+                deselectNote();
+                renderScore();
+                checkEmptyState();
+                debouncedSave();
+            } else {
+                undoLast();
+            }
+        }
+        function undoLast() {
+            // Saving
+            updateSaveStatus('saving');
+            let text = editor.value.trimEnd();
+            const lastSpaceIndex = text.lastIndexOf(' ');
+            const lastNewLineIndex = text.lastIndexOf('\n');
+            const cutIndex = Math.max(lastSpaceIndex, lastNewLineIndex);
+            if (cutIndex > -1) {
+                editor.value = text.substring(0, cutIndex + 1);
+                if (cutIndex === lastNewLineIndex) editor.value = text.substring(0, cutIndex);
+            }
+            renderScore();
+            checkEmptyState();
+            debouncedSave();
+        }
+
+        // --- Render, Audio, Misc ---
+        function renderScore() {
+            const abc = editor.value;
+            visualObj = ABCJS.renderAbc("paper", abc, {
+                responsive: "resize",
+                add_classes: true,
+                staffwidth: 800,
+                clickListener: handleNoteClick
+            })[0];
+            setupAudio();
+        }
+
+        function setupAudio() {
+            if (!ABCJS.synth.supportsAudio()) {
+                document.getElementById("audio-message").textContent = "Audio not supported";
+                return;
+            }
+            const playBtn = document.getElementById("play-btn");
+            const stopBtn = document.getElementById("stop-btn");
+            const msg = document.getElementById("audio-message");
+            const synth = new ABCJS.synth.CreateSynth();
+
+            playBtn.onclick = () => {
+                deselectNote();
+                if (!visualObj) return;
+                const ac = new (window.AudioContext || window.webkitAudioContext)();
+                ac.resume().then(() => {
+                    synth.init({
+                        visualObj: visualObj,
+                        audioContext: ac,
+                        millisecondsPerMeasure: visualObj.millisecondsPerMeasure()
+                    }).then(() => {
+                        synth.prime().then(() => {
+                            synth.start();
+                            playBtn.classList.add("hidden");
+                            stopBtn.classList.remove("hidden");
+                            msg.textContent = "Playing...";
+                        });
+                    }).catch(console.warn);
+                });
+            };
+
+            stopBtn.onclick = () => {
+                synth.stop();
+                playBtn.classList.remove("hidden");
+                stopBtn.classList.add("hidden");
+                msg.textContent = "Stopped";
+            };
+        }
+
+        function printScore() { window.print(); }
+        function saveToLocal() { saveCurrentProject(); }
+
+        function toggleAdvanced() {
+            document.getElementById('abc-source').classList.toggle('hidden');
+        }
+
+        // --- Utils for UI State ---
+        function setDuration(val, btn) {
+            if (selectedNote) pushHistory();
+            currentDuration = val;
+            updateBtnStyle('duration-controls', btn);
+            if (selectedNote) updateSelectedNote({ duration: val });
+        }
+        function setOctave(val, btn) {
+            if (selectedNote) pushHistory();
+            currentOctave = val;
+            updateBtnStyle('octave-controls', btn);
+            if (selectedNote) updateSelectedNote({ octave: val });
+        }
+        function setAccidental(val, btn) {
+            if (selectedNote) pushHistory();
+            currentAccidental = val;
+            updateBtnStyle('accidental-controls', btn);
+            if (selectedNote) updateSelectedNote({ accidental: val });
+        }
+        function updateBtnStyle(containerId, activeBtn) {
+            if (!activeBtn) return;
+            document.getElementById(containerId).querySelectorAll('button').forEach(b => b.classList.remove('btn-selected'));
+            activeBtn.classList.add('btn-selected');
+        }
+        function reflectBtnState(containerId, val) {
+            const btn = document.getElementById(containerId).querySelector(`button[data-val="${val}"]`);
+            if (btn) updateBtnStyle(containerId, btn);
+        }
+        function checkEmptyState() {
+            const hasNotes = editor.value.split('\n').some(line => line.trim() !== '' && !line.includes(':'));
+            const msg = document.getElementById('empty-state-msg');
+            hasNotes ? msg.classList.add('hidden') : msg.classList.remove('hidden');
+        }
+
+        // --- Lyric Logic ---
+        function showLyricPopup(abcElem, element) {
+            const popup = document.getElementById('lyric-editor-popup');
+            const input = document.getElementById('lyric-input');
+            const noteIndex = getNoteIndex(abcElem.startChar);
+            const currentLyric = getLyricAtIndex(noteIndex);
+
+            input.value = currentLyric || "";
+
+            if (element && element.length > 0) {
+                const bbox = element[0].getBoundingClientRect();
+                const containerRect = document.getElementById('paper-container').getBoundingClientRect();
+                const top = bbox.bottom - containerRect.top + document.getElementById('paper-container').scrollTop + 5;
+                const left = bbox.left - containerRect.left + (bbox.width / 2) + document.getElementById('paper-container').scrollLeft;
+
+                popup.style.top = `${top}px`;
+                popup.style.left = `${left}px`;
+                popup.classList.remove('hidden');
+                setTimeout(() => input.focus(), 50);
+            }
+        }
+        function hideLyricPopup() {
+            document.getElementById('lyric-editor-popup').classList.add('hidden');
+        }
+        function saveLyricFromPopup() {
+            if (!selectedNote) return;
+            // Saving
+            updateSaveStatus('saving');
+            const text = document.getElementById('lyric-input').value.trim();
+            const noteIndex = getNoteIndex(selectedNote.startChar);
+            pushHistory();
+            updateLyricAtIndex(noteIndex, text);
+            hideLyricPopup();
+            renderScore();
+            debouncedSave();
+        }
+        function getNoteIndex(charPos) {
+            const src = editor.value;
+            const lines = src.split('\n');
+            let currentIndex = 0;
+            let noteCount = 0;
+            for (let line of lines) {
+                if (line.match(/^[A-Z]:/)) {
+                    currentIndex += line.length + 1;
+                    continue;
+                }
+                const noteRegex = /([_=^]*[a-zA-Z][,']*\d*\/?\d*)|(\|)/g;
+                let match;
+                while ((match = noteRegex.exec(line)) !== null) {
+                    const token = match[0];
+                    const tokenStart = currentIndex + match.index;
+                    if (Math.abs(tokenStart - charPos) <= 1) return noteCount;
+                    if (/[A-Ga-gz]/.test(token)) noteCount++;
+                }
+                currentIndex += line.length + 1;
+            }
+            return -1;
+        }
+        function getLyricAtIndex(index) {
+            if (index < 0) return "";
+            const lines = editor.value.split('\n');
+            let lyricTokens = [];
+            for (let line of lines) {
+                if (line.startsWith('w:')) {
+                    const tokens = line.substring(2).trim().split(/\s+/);
+                    lyricTokens = lyricTokens.concat(tokens);
+                }
+            }
+            return (index < lyricTokens.length) ? (lyricTokens[index] === '*' ? "" : lyricTokens[index]) : "";
+        }
+        function updateLyricAtIndex(index, text) {
+            if (index < 0) return;
+            const lines = editor.value.split('\n');
+            let lyricTokens = [];
+            lines.forEach((line) => {
+                if (line.startsWith('w:')) {
+                    const tokens = line.substring(2).trim().split(/\s+/);
+                    lyricTokens = lyricTokens.concat(tokens);
+                }
+            });
+            while (lyricTokens.length <= index) lyricTokens.push('*');
+            lyricTokens[index] = text === "" ? "*" : text;
+
+            let newLines = lines.filter(l => !l.startsWith('w:'));
+            let newWLines = [];
+            let currentLine = "w:";
+            lyricTokens.forEach((t, i) => {
+                currentLine += " " + t;
+                if ((i + 1) % 15 === 0) {
+                    newWLines.push(currentLine);
+                    currentLine = "w:";
+                }
+            });
+            if (currentLine !== "w:") newWLines.push(currentLine);
+            if (newLines[newLines.length - 1].trim() === "") newLines.pop();
+            newLines = newLines.concat(newWLines);
+            editor.value = newLines.join('\n');
+        }
+        function addLyricsLine() {
+            pushHistory();
+            // Saving
+            updateSaveStatus('saving');
+            insertRaw('\nw: 歌詞を入力...');
+        }
+    </script>
+</body>
+
+</html>
